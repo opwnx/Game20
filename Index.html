@@ -1,0 +1,591 @@
+
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0"/>
+<title>冒險 v4：連續移動＋迷你地圖＋迷霧＋音效＋Boss</title>
+<style>
+  html, body { margin:0; padding:0; background:#0e0f14; color:#e6e6ea;
+    font-family: ui-sans-serif, system-ui, -apple-system, "PingFang TC","Noto Sans TC", Arial; }
+  #app { display:grid; grid-template-columns: 1fr 360px; gap:10px; padding:10px; box-sizing:border-box; }
+  #left { position:relative; }
+  canvas { background:#11131a; border:1px solid #262837; border-radius:8px; image-rendering: pixelated; touch-action: none; }
+  #side { display:flex; flex-direction:column; gap:10px; }
+  .card { background:#141622; border:1px solid #262837; border-radius:10px; padding:10px; }
+  .title { font-weight:800; margin-bottom:6px; }
+  #log { height:140px; overflow:auto; background:#0f1120; border:1px solid #2a2d42; border-radius:8px; padding:6px; font-size:13px; line-height:1.35; }
+  #controls { display:grid; grid-template-columns: repeat(3, 84px); grid-template-rows: repeat(3, 60px); gap:8px; justify-content:center; margin-top:4px; }
+  #controls button, #toolbar button, .tilebtn, .pill, #pasteApply, #pasteCancel {
+    background:#1a1d2e; border:1px solid #2a2d42; color:#e6e6ea; border-radius:10px; padding:6px 10px;
+  }
+  #controls button:active { transform: translateY(1px); }
+  #toolbar { display:flex; gap:6px; flex-wrap:wrap; }
+  .pill { font-size:12px; border-radius:999px; padding:4px 10px; background:#1f2340; border-color:#2d325a; }
+  .palette { display:grid; grid-template-columns: repeat(9, 1fr); gap:6px; }
+  .tilebtn{ height:28px; font-size:12px; }
+  .tilebtn.selected { outline:2px solid #6aa6ff; }
+  .kv { display:flex; gap:10px; flex-wrap:wrap; font-size:13px; opacity:.95 }
+  .kv b{ color:#cde0ff }
+  @media (max-width: 980px){ #app{ grid-template-columns:1fr; } }
+  #pasteModal{ position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.6); z-index:99;}
+  #pasteCard{ width:min(720px, 92vw); background:#0f1120; border:1px solid #303456; border-radius:10px; padding:12px; }
+  #pasteArea{ width:100%; height:220px; background:#0c0f1a; color:#e6e6ea; border:1px solid #2a2d42; border-radius:6px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  #questList li.done{ text-decoration: line-through; opacity:.65; }
+  #miniLabel{ font-size:12px; opacity:.8; }
+  #slider { width: 100%; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="left">
+    <canvas id="game" width="928" height="608"></canvas>
+  </div>
+  <div id="side">
+    <div class="card">
+      <div class="title">🎮 操作（v4 強化）</div>
+      <div class="kv">
+        <div><b>移動</b>：WASD / 方向鍵（手機支援「長按連續移動」）</div>
+        <div><b>互動</b>：F</div>
+        <div><b>切換編輯</b>：Tab</div>
+        <div><b>存/讀</b>：P / O</div>
+        <div><b>說明</b>：H</div>
+        <div><b>迷你地圖</b>：M</div>
+      </div>
+      <div class="kv">
+        <div><b>新功能</b>：連續移動（長按）、迷霧（含記憶）、迷你地圖、簡易音效、L3 Boss 追擊</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="title">🧭 手機按鈕（長按＝連續移動）</div>
+      <div id="controls">
+        <div></div><button id="btn-up">▲</button><div></div>
+        <button id="btn-left">◀</button><button id="btn-interact">F</button><button id="btn-right">▶</button>
+        <div></div><button id="btn-down">▼</button><div></div>
+      </div>
+      <div id="toolbar" style="margin-top:6px;">
+        <button id="btn-edit">切換編輯(Tab)</button>
+        <button id="btn-save">存檔(P)</button>
+        <button id="btn-load">讀檔(O)</button>
+        <button id="btn-reset">清空存檔</button>
+      </div>
+      <div style="margin-top:6px;">
+        <div style="font-size:12px; opacity:.8; margin-bottom:4px;">連續移動速度（數值越小越快）</div>
+        <input id="slider" type="range" min="60" max="250" value="110"/>
+        <div class="kv"><div>步進間隔：<span id="intervalLabel">110ms</span></div> <div>音效：<button id="btn-sfx" class="pill">ON</button></div> <div>迷你地圖：<button id="btn-mini" class="pill">ON</button></div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="title">📦 狀態</div>
+      <div class="kv">
+        <div>HP：<span id="hp">5</span></div>
+        <div>鑰匙：<span id="keys">0</span></div>
+        <div>關卡：<span id="levelName">L1</span></div>
+        <div>模式：<span id="mode">探索</span></div>
+      </div>
+      <div style="margin-top:6px"><span class="pill" id="perfBadge">快取渲染 ON</span></div>
+    </div>
+
+    <div class="card">
+      <div class="title">🧰 地圖編輯器（Tab 開關）</div>
+      <div style="font-size:13px; opacity:.9">點畫布繪製；0–7 選磚；8 = 巡邏敵人；7 = 傳送門。</div>
+      <div class="palette" id="palette"></div>
+      <div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;">
+        <button id="btn-rand">隨機房間</button>
+        <button id="btn-template">示範地圖</button>
+        <span class="pill" id="cursorInfo">畫筆：地板</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="title">📜 任務</div>
+      <ul id="questList" style="margin:6px 0 0 18px;"></ul>
+    </div>
+
+    <div class="card">
+      <div class="title">📝 訊息</div>
+      <div id="log"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const TILE = 32;
+  const COLS = Math.floor(canvas.width / TILE);
+  const ROWS = Math.floor(canvas.height / TILE);
+
+  // Tiles
+  const TILES = {
+    0: { name: '地板', color: '#1b1f2d' },
+    1: { name: '牆壁', color: '#2b3047' },
+    2: { name: '鑰匙', color: '#e7c84b' },
+    3: { name: '門(鎖)', color: '#88553a' },
+    4: { name: '寶箱', color: '#9b6d2e' },
+    5: { name: '水域', color: '#254b7a' },
+    6: { name: 'NPC', color: '#6aa6ff' },
+    7: { name: '傳送門', color: '#7b4dff' },
+  };
+  let editorTile = 0;
+
+  // Layers
+  let mapChanged = true;
+  const mapLayer = document.createElement('canvas'); mapLayer.width = canvas.width; mapLayer.height = canvas.height;
+  const mctx = mapLayer.getContext('2d');
+
+  // Fog of war memory
+  const discovered = Array.from({length: ROWS}, ()=> Array.from({length: COLS}, ()=> false));
+  let fogOn = true;
+  const sightRadius = 5; // tiles
+
+  // Minimap
+  let miniOn = true;
+
+  // Sound
+  let sfxOn = true;
+  const AudioCxt = window.AudioContext || window.webkitAudioContext;
+  let audioCtx = null;
+  function beep(type='sine', freq=440, time=0.08, gain=0.06){
+    if(!sfxOn) return;
+    if(!audioCtx) audioCtx = new AudioCxt();
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.value = gain;
+    o.connect(g).connect(audioCtx.destination);
+    o.start();
+    o.stop(audioCtx.currentTime + time);
+  }
+
+  function log(msg){ const el = document.getElementById('log'); const t = new Date().toLocaleTimeString();
+    el.innerHTML = `<div>[${t}] ${msg}</div>` + el.innerHTML;
+  }
+
+  function blankMap(){
+    return Array.from({length: ROWS}, (_,y)=>
+      Array.from({length: COLS}, (_,x)=> (x===0||y===0||x===COLS-1||y===ROWS-1)?1:0)
+    );
+  }
+
+  // Levels with Boss in L3
+  const defaultLevels = [
+    {
+      name: 'L1 地下入口',
+      map: (function(){
+        const m = blankMap();
+        m[5][5]=2; m[3][COLS-3]=3; m[ROWS-4][4]=4; m[10][10]=6;
+        for(let y=8;y<12;y++){ for(let x=2;x<12;x++){ if(Math.random()<0.12) m[y][x]=5; } }
+        m[ROWS-3][COLS-3] = 7;
+        return m;
+      })(),
+      portals: [{ from:[COLS-3, ROWS-3], toLevel:1, to:[2,2] }],
+      enemies: [{ x: 16, y: 6, path: [[16,6],[22,6],[22,10],[16,10]], speed: 2.0 }],
+      quests: [
+        { id:'q_key', text:'找到鑰匙', done:false, check:(s)=> s.player.keys>0 },
+        { id:'q_door', text:'打開鎖門', done:false, check:(s)=> s.flags.openedDoor },
+        { id:'q_portal', text:'到達傳送門', done:false, check:(s)=> s.flags.usedPortal },
+      ],
+      npcs: [{ x:10, y:10, text:'NPC：拿鑰匙→開門→進傳送門前往 L2！' }]
+    },
+    {
+      name: 'L2 水域迷廊',
+      map: (function(){
+        const m = blankMap();
+        for(let y=3;y<ROWS-3;y+=2){ for(let x=3;x<COLS-3;x+=2){ m[y][x]=1; } }
+        m[2][2]=2; m[3][COLS-3]=3; m[12][12]=6;
+        m[5][6]=5; m[5][7]=5; m[6][7]=5; m[6][6]=5;
+        m[ROWS-3][COLS-3]=7;
+        return m;
+      })(),
+      portals: [{ from:[COLS-3, ROWS-3], toLevel:2, to:[2,2] }],
+      enemies: [
+        { x: 8, y: 8, path: [[8,8],[18,8],[18,14],[8,14]], speed: 1.6 },
+        { x: 20, y: 4, path: [[20,4],[26,4],[26,12],[20,12]], speed: 2.2 },
+      ],
+      quests: [
+        { id:'q_chest', text:'開啟一個寶箱', done:false, check:(s)=> s.flags.openedChest },
+        { id:'q_npc', text:'與 L2 的 NPC 對話', done:false, check:(s)=> s.flags.talkedL2 },
+        { id:'q_portal2', text:'找到前往 L3 的傳送門', done:false, check:(s)=> s.levelIndex>=2 },
+      ],
+      npcs: [{ x:12, y:12, text:'NPC：小心水面滑倒與巡邏者；傳送門在右下角。' }]
+    },
+    {
+      name: 'L3 遺跡核心（Boss）',
+      map: (function(){
+        const m = blankMap();
+        for(let x=10;x<COLS-10;x++){ m[6][x]=1; m[ROWS-7][x]=1; }
+        for(let y=6;y<ROWS-6;y++){ m[y][10]=1; m[y][COLS-11]=1; }
+        m[Math.floor(ROWS/2)][Math.floor(COLS/2)] = 4; // 核心寶箱
+        m[3][COLS-3]=7; // 出口回 L1
+        return m;
+      })(),
+      portals: [{ from:[COLS-3, 3], toLevel:0, to:[2,2] }],
+      enemies: [], // 巡邏者可由編輯器新增
+      boss: { x: 14, y: 8, speed: 1.8, hp: 5 },
+      quests: [
+        { id:'q_final', text:'取得核心寶箱', done:false, check:(s)=> s.flags.finalChest },
+        { id:'q_escape', text:'到達出口（可回 L1）', done:false, check:(s)=> s.flags.usedPortal },
+      ],
+      npcs: []
+    }
+  ];
+
+  // State
+  let state = {
+    levelIndex: 0,
+    levels: structuredClone(defaultLevels),
+    player: { x:2, y:2, hp:5, keys:0, invincible:0 },
+    flags: { openedDoor:false, openedChest:false, usedPortal:false, talkedL2:false, finalChest:false },
+    inEditor: false,
+    showingHelp: true,
+    perfCache: true,
+    stepInterval: 110, // ms for hold-to-move
+  };
+  function currentLevel(){ return state.levels[state.levelIndex]; }
+
+  // Draw tile
+  function drawTileTo(targetCtx, x,y,t){
+    const info = TILES[t] || TILES[0];
+    targetCtx.fillStyle = info.color;
+    targetCtx.fillRect(x*TILE, y*TILE, TILE, TILE);
+    if(t===1){ targetCtx.strokeStyle = '#3a3f58'; targetCtx.setLineDash([8,8]); targetCtx.strokeRect(x*TILE+2,y*TILE+2,TILE-4,TILE-4); targetCtx.setLineDash([]); }
+    else if(t===2){ targetCtx.fillStyle = '#2b2e45'; targetCtx.fillRect(x*TILE+8, y*TILE+12, TILE-16, 8); targetCtx.fillStyle = '#e7c84b'; targetCtx.fillRect(x*TILE+10, y*TILE+14, TILE-20, 4); targetCtx.beginPath(); targetCtx.arc(x*TILE+TILE-10, y*TILE+16, 5, 0, Math.PI*2); targetCtx.fill(); }
+    else if(t===3){ targetCtx.fillStyle = '#5f3a28'; targetCtx.fillRect(x*TILE+4, y*TILE+4, TILE-8, TILE-8); targetCtx.fillStyle = '#2a170f'; targetCtx.fillRect(x*TILE+TILE/2-2, y*TILE+TILE/2-2, 4, 4); }
+    else if(t===4){ targetCtx.fillStyle = '#a77935'; targetCtx.fillRect(x*TILE+4, y*TILE+8, TILE-8, TILE-8); targetCtx.fillStyle = '#e7c84b'; targetCtx.fillRect(x*TILE+4, y*TILE+14, TILE-8, 2); }
+    else if(t===5){ for(let i=0;i<3;i++){ targetCtx.strokeStyle = '#3d78b8'; targetCtx.beginPath(); targetCtx.arc(x*TILE+8+i*8, y*TILE+16, 6, Math.PI*0.2, Math.PI*1.2); targetCtx.stroke(); } }
+    else if(t===6){ targetCtx.fillStyle = '#cde0ff'; targetCtx.beginPath(); targetCtx.arc(x*TILE+16, y*TILE+16, 8, 0, Math.PI*2); targetCtx.fill(); targetCtx.fillStyle = '#1b1f2d'; targetCtx.fillRect(x*TILE+10, y*TILE+20, 12, 6); }
+    else if(t===7){ targetCtx.strokeStyle = '#a58bff'; for(let r=6;r<=14;r+=4){ targetCtx.beginPath(); targetCtx.arc(x*TILE+16, y*TILE+16, r, 0, Math.PI*2); targetCtx.stroke(); } }
+  }
+
+  function redrawMapCache(){
+    const m = currentLevel().map;
+    mctx.fillStyle = '#0e0f14'; mctx.fillRect(0,0,mapLayer.width,mapLayer.height);
+    for(let y=0;y<ROWS;y++){ for(let x=0;x<COLS;x++){ drawTileTo(mctx,x,y,m[y][x]); } }
+    mapChanged = false;
+  }
+
+  // Draw all + fog + minimap + entities
+  function drawAll(){
+    if(state.perfCache && mapChanged) redrawMapCache();
+    if(state.perfCache) ctx.drawImage(mapLayer,0,0);
+    else { const m=currentLevel().map; ctx.fillStyle='#0e0f14'; ctx.fillRect(0,0,canvas.width,canvas.height); for(let y=0;y<ROWS;y++){ for(let x=0;x<COLS;x++){ drawTileTo(ctx,x,y,m[y][x]); } } }
+
+    // Enemies
+    for(const e of currentLevel().enemies){
+      ctx.fillStyle = '#ff6b6b'; ctx.beginPath();
+      ctx.arc(e.x*TILE+TILE/2, e.y*TILE+TILE/2, TILE*0.33, 0, Math.PI*2); ctx.fill();
+    }
+    // Boss (L3)
+    const boss = currentLevel().boss;
+    if(boss){
+      ctx.fillStyle = '#d17bff'; ctx.beginPath();
+      ctx.arc(boss.x*TILE+TILE/2, boss.y*TILE+TILE/2, TILE*0.45, 0, Math.PI*2); ctx.fill();
+      // HP bar
+      ctx.fillStyle = '#000'; ctx.fillRect(boss.x*TILE+4, boss.y*TILE+2, TILE-8, 4);
+      ctx.fillStyle = '#a86cff'; ctx.fillRect(boss.x*TILE+4, boss.y*TILE+2, (TILE-8)*Math.max(0,boss.hp)/5, 4);
+    }
+
+    // Player
+    ctx.fillStyle = state.player.invincible>0 ? '#ffd6a0' : '#f5a97f';
+    ctx.beginPath(); ctx.arc(state.player.x*TILE+TILE/2, state.player.y*TILE+TILE/2, TILE*0.35, 0, Math.PI*2); ctx.fill();
+
+    // Fog of war
+    if(fogOn){
+      // update discovered around player
+      for(let y=0;y<ROWS;y++){ for(let x=0;x<COLS;x++){
+        const dx = x - state.player.x, dy = y - state.player.y;
+        const d = Math.sqrt(dx*dx + dy*dy);
+        if(d <= sightRadius) discovered[y][x] = true;
+      } }
+      // overlay
+      for(let y=0;y<ROWS;y++){ for(let x=0;x<COLS;x++){
+        if(!discovered[y][x]){ ctx.fillStyle='rgba(0,0,0,0.85)'; }
+        else { ctx.fillStyle='rgba(0,0,0,0.35)'; }
+        ctx.fillRect(x*TILE, y*TILE, TILE, TILE);
+      } }
+      // carve visible hole
+      ctx.save();
+      ctx.globalCompositeOperation='destination-out';
+      const grad = ctx.createRadialGradient(
+        state.player.x*TILE+TILE/2, state.player.y*TILE+TILE/2, TILE*1.2,
+        state.player.x*TILE+TILE/2, state.player.y*TILE+TILE/2, sightRadius*TILE
+      );
+      grad.addColorStop(0,'rgba(0,0,0,1)');
+      grad.addColorStop(1,'rgba(0,0,0,0)');
+      ctx.fillStyle=grad;
+      ctx.beginPath();
+      ctx.arc(state.player.x*TILE+TILE/2, state.player.y*TILE+TILE/2, sightRadius*TILE, 0, Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Help
+    if(state.showingHelp){
+      ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(18,18,canvas.width-36,126);
+      ctx.fillStyle = '#e6e6ea'; ctx.font='16px ui-sans-serif';
+      ctx.fillText('長按方向鍵可連續移動。M 切換迷你地圖；F 互動；Tab 編輯；H 關閉說明。', 28, 54);
+      ctx.fillText('迷霧：周圍明亮、走過留淡影。L3 有 Boss 會追你，小心碰撞扣血。', 28, 80);
+      ctx.fillText('編輯：0–7 地塊（7=傳送門），8 產生巡邏敵人。', 28, 106);
+    }
+
+    // Minimap
+    if(miniOn){
+      const w = 160, h = 104;
+      const sx = 10, sy = 10;
+      const scaleX = w / COLS, scaleY = h / ROWS;
+      ctx.save();
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = '#0c0f1a'; ctx.fillRect(sx-4, sy-4, w+8, h+8);
+      for(let y=0;y<ROWS;y++){ for(let x=0;x<COLS;x++){
+        const t = currentLevel().map[y][x];
+        ctx.fillStyle = (!discovered[y][x] && fogOn) ? '#0a0a0a' :
+          (t===1?'#555b77': t===5?'#224e80': '#2a2f47');
+        ctx.fillRect(sx + x*scaleX, sy + y*scaleY, Math.ceil(scaleX), Math.ceil(scaleY));
+      } }
+      // player
+      ctx.fillStyle = '#f5a97f';
+      ctx.fillRect(sx + state.player.x*scaleX, sy + state.player.y*scaleY, Math.ceil(scaleX), Math.ceil(scaleY));
+      ctx.restore();
+    }
+  }
+
+  // Collisions
+  function isWalkable(x,y){
+    if(x<0||y<0||x>=COLS||y>=ROWS) return false;
+    const t = currentLevel().map[y][x];
+    return !(t===1 || t===3);
+  }
+
+  // Movement
+  function move(dx,dy){
+    if(state.inEditor) return;
+    const nx = state.player.x + dx;
+    const ny = state.player.y + dy;
+    if(!isWalkable(nx,ny)) return;
+    state.player.x = nx; state.player.y = ny;
+    if(currentLevel().map[ny][nx]===5 && Math.random()<0.06){
+      state.player.hp = Math.max(1, state.player.hp-1); syncUI(); log('你在水面滑倒（-1 HP）'); beep('triangle', 260);
+    }
+  }
+
+  // Interact
+  function tryInteract(){
+    const t = currentLevel().map[state.player.y][state.player.x];
+    const dirs = [[0,-1],[1,0],[0,1],[-1,0]];
+    if(t===2){ state.player.keys += 1; currentLevel().map[state.player.y][state.player.x]=0; mapChanged=true; log('撿到鑰匙'); beep('sine', 880); }
+    else if(t===4){ state.player.hp=Math.min(12,state.player.hp+1); currentLevel().map[state.player.y][state.player.x]=0; state.flags.openedChest = true; if(state.levelIndex===2) state.flags.finalChest = true; mapChanged=true; log('打開寶箱，+1 HP'); beep('sine', 660); }
+    else if(t===7){ usePortalAt(state.player.x, state.player.y); return; }
+    else {
+      for(const [dx,dy] of dirs){
+        const x = state.player.x + dx, y = state.player.y + dy;
+        if(x<0||y<0||x>=COLS||y>=ROWS) continue;
+        const tt = currentLevel().map[y][x];
+        if(tt===3){
+          if(state.player.keys>0){ state.player.keys--; currentLevel().map[y][x]=0; state.flags.openedDoor=true; mapChanged=true; log('你用鑰匙打開了門'); beep('sawtooth', 520); }
+          else { log('門被鎖住了，需要鑰匙'); beep('square', 180, 0.06, 0.03); }
+          break;
+        } else if(tt===6){
+          const npc = currentLevel().npcs?.find(n=>n.x===x && n.y===y);
+          if(npc){ log(npc.text); if(state.levelIndex===1) state.flags.talkedL2 = true; beep('sine', 520); }
+          break;
+        } else if(tt===7){ usePortalAt(x,y); break; }
+      }
+    }
+    checkQuests(); syncUI();
+  }
+
+  function usePortalAt(x,y){
+    const port = currentLevel().portals?.find(p=>p.from[0]===x && p.from[1]===y);
+    if(!port){ log('這個傳送門似乎失效了…'); beep('square', 180, 0.06, 0.03); return; }
+    state.flags.usedPortal = true;
+    state.levelIndex = port.toLevel;
+    state.player.x = port.to[0]; state.player.y = port.to[1];
+    log('你穿越了傳送門，來到：' + currentLevel().name); beep('sine', 980, 0.12);
+    mapChanged = true; checkQuests(); syncUI();
+  }
+
+  // Enemies & Boss
+  function updateEnemies(dt){
+    const k = dt/16.7;
+    for(const e of currentLevel().enemies){
+      if(!e.path||!e.path.length) continue;
+      if(e.idx==null) e.idx=0;
+      const [tx,ty] = e.path[e.idx];
+      const sx = Math.sign(tx-e.x)*Math.min(Math.abs(tx-e.x), (e.speed*k)/TILE);
+      const sy = Math.sign(ty-e.y)*Math.min(Math.abs(ty-e.y), (e.speed*k)/TILE);
+      e.x=+(e.x+sx).toFixed(3); e.y=+(e.y+sy).toFixed(3);
+      if(Math.abs(e.x-tx)<0.02 && Math.abs(e.y-ty)<0.02) e.idx=(e.idx+1)%e.path.length;
+      // collide
+      if(Math.abs(e.x - state.player.x)<0.5 && Math.abs(e.y - state.player.y)<0.5){
+        hitPlayer(1);
+      }
+    }
+    // Boss chase (if exists)
+    const boss = currentLevel().boss;
+    if(boss){
+      const vx = state.player.x - boss.x;
+      const vy = state.player.y - boss.y;
+      const d = Math.hypot(vx,vy) || 1;
+      boss.x = +(boss.x + (vx/d) * (boss.speed*k)/TILE).toFixed(3);
+      boss.y = +(boss.y + (vy/d) * (boss.speed*k)/TILE).toFixed(3);
+      if(Math.abs(boss.x - state.player.x)<0.6 && Math.abs(boss.y - state.player.y)<0.6){
+        hitPlayer(2);
+      }
+    }
+    if(state.player.invincible>0) state.player.invincible--;
+  }
+
+  function hitPlayer(dmg){
+    if(state.player.invincible>0) return;
+    state.player.hp = Math.max(0, state.player.hp - dmg);
+    state.player.invincible = 40;
+    log('受到傷害（-' + dmg + ' HP）'); beep('sawtooth', 140, 0.08, 0.06);
+    if(state.player.hp===0){ log('你倒下了…回到關卡起點'); state.player.hp=5; state.player.x=2; state.player.y=2; }
+    syncUI();
+  }
+
+  // Quests
+  function checkQuests(){
+    const lv = currentLevel();
+    lv.quests?.forEach(q=>{ if(!q.done && q.check?.(state)) q.done = true; });
+    renderQuestList();
+  }
+  function renderQuestList(){
+    const ul = document.getElementById('questList'); ul.innerHTML='';
+    for(const q of currentLevel().quests || []){
+      const li = document.createElement('li'); li.textContent = q.text; if(q.done) li.className='done'; ul.appendChild(li);
+    }
+  }
+
+  // Editor
+  function toggleEditor(){ state.inEditor = !state.inEditor; syncUI(); log(state.inEditor?'進入編輯模式':'離開編輯模式'); }
+  canvas.addEventListener('mousedown', paintAt);
+  canvas.addEventListener('touchstart', (e)=>{ if(!state.inEditor) return; const t=e.touches[0]; paintAt(t); });
+  function paintAt(e){
+    if(!state.inEditor) return;
+    const rect = canvas.getBoundingClientRect();
+    const clientX = e.clientX ?? e.pageX, clientY = e.clientY ?? e.pageY;
+    const x = Math.floor((clientX - rect.left) / TILE);
+    const y = Math.floor((clientY - rect.top) / TILE);
+    if(x<=0||y<=0||x>=COLS-1||y>=ROWS-1){ log('外牆不可編輯'); return; }
+    if(editorTile===8){ currentLevel().enemies.push({ x, y, path:[[x,y],[x+4,y],[x+4,y+4],[x,y+4]], speed:2.0 }); log(`新增巡邏敵人於 (${x},${y})`); }
+    else { currentLevel().map[y][x] = editorTile; mapChanged = true; }
+  }
+
+  function updatePalette(){
+    const pal = document.getElementById('palette'); pal.innerHTML = '';
+    for(const [k,v] of Object.entries(TILES)){
+      const b = document.createElement('button');
+      b.className = 'tilebtn' + (parseInt(k)===editorTile? ' selected':'');
+      b.textContent = `${k}:${v.name}`; b.style.background = v.color;
+      b.onclick = ()=>{ editorTile=parseInt(k); updatePalette(); };
+      pal.appendChild(b);
+    }
+    const b = document.createElement('button'); b.className='tilebtn'+(editorTile===8?' selected':''); b.textContent='8:巡邏敵人';
+    b.onclick=()=>{ editorTile=8; updatePalette(); }; pal.appendChild(b);
+    document.getElementById('cursorInfo').textContent = '畫筆：' + (editorTile===8?'巡邏敵人':TILES[editorTile].name);
+  }
+
+  // Save/Load
+  function syncUI(){
+    document.getElementById('hp').textContent = state.player.hp;
+    document.getElementById('keys').textContent = state.player.keys;
+    document.getElementById('levelName').textContent = currentLevel().name;
+    document.getElementById('mode').textContent = state.inEditor ? '編輯' : '探索';
+    document.getElementById('perfBadge').textContent = state.perfCache? '快取渲染 ON':'快取渲染 OFF';
+  }
+  function saveGame(){ try{ localStorage.setItem('adv_v4_save', JSON.stringify(state)); log('已存檔'); }catch(e){ log('存檔失敗：'+e.message); } }
+  function loadGame(){ try{ const txt=localStorage.getItem('adv_v4_save'); if(!txt){ log('找不到存檔'); return; } const t=txt.trim(); if(!t||(t[0]!=='{'&&t[0]!=='[')) throw new Error('存檔不是 JSON'); state=JSON.parse(t); log('已載入存檔'); mapChanged=true; renderQuestList(); syncUI(); }catch(e){ log('讀檔失敗：'+e.message); } }
+  function resetSave(){ try{ localStorage.removeItem('adv_v4_save'); log('已清空存檔'); }catch(e){ log('清空失敗：'+e.message); } }
+
+  // Keyboard
+  const keymap = { 'ArrowUp':[0,-1],'KeyW':[0,-1], 'ArrowDown':[0,1],'KeyS':[0,1], 'ArrowLeft':[-1,0],'KeyA':[-1,0], 'ArrowRight':[1,0],'KeyD':[1,0] };
+  window.addEventListener('keydown', (e)=>{
+    if(e.code in keymap){ e.preventDefault(); const [dx,dy]=keymap[e.code]; move(dx,dy); }
+    if(e.code==='KeyF'){ tryInteract(); }
+    if(e.code==='Tab'){ e.preventDefault(); toggleEditor(); }
+    if(e.code==='KeyH'){ state.showingHelp=!state.showingHelp; }
+    if(e.code==='KeyP'){ saveGame(); }
+    if(e.code==='KeyO'){ loadGame(); }
+    if(e.code==='KeyM'){ miniOn = !miniOn; }
+    if(/^Digit[0-8]$/.test(e.code) && state.inEditor){ editorTile=parseInt(e.code.replace('Digit','')); updatePalette(); }
+  });
+
+  // Mobile hold-to-move
+  let holdTimer = null, holdDx = 0, holdDy = 0;
+  function startHold(dx,dy){
+    stopHold();
+    holdDx = dx; holdDy = dy;
+    move(holdDx, holdDy); // move once immediately
+    holdTimer = setInterval(()=> move(holdDx, holdDy), state.stepInterval);
+  }
+  function stopHold(){ if(holdTimer){ clearInterval(holdTimer); holdTimer = null; } }
+
+  function bindHold(id, dx, dy){
+    const btn = document.getElementById(id);
+    ['mousedown','touchstart'].forEach(ev=> btn.addEventListener(ev, (e)=>{ e.preventDefault(); startHold(dx,dy); }));
+    ['mouseup','mouseleave','touchend','touchcancel'].forEach(ev=> btn.addEventListener(ev, (e)=>{ e.preventDefault(); stopHold(); }));
+  }
+  bindHold('btn-up', 0, -1);
+  bindHold('btn-down', 0, 1);
+  bindHold('btn-left', -1, 0);
+  bindHold('btn-right', 1, 0);
+
+  // Buttons
+  document.getElementById('btn-interact').onclick = ()=>{ tryInteract(); };
+  document.getElementById('btn-edit').onclick = ()=>{ toggleEditor(); };
+  document.getElementById('btn-save').onclick = ()=>{ saveGame(); };
+  document.getElementById('btn-load').onclick = ()=>{ loadGame(); };
+  document.getElementById('btn-reset').onclick = ()=>{ resetSave(); };
+  document.getElementById('btn-template').onclick = ()=>{ loadTemplate(); };
+  document.getElementById('btn-rand').onclick = ()=>{ randomRoom(); };
+  document.getElementById('btn-sfx').onclick = (e)=>{ sfxOn=!sfxOn; e.target.textContent = sfxOn?'ON':'OFF'; };
+  document.getElementById('btn-mini').onclick = (e)=>{ miniOn=!miniOn; e.target.textContent = miniOn?'ON':'OFF'; };
+
+  // Slider
+  const slider = document.getElementById('slider');
+  const label = document.getElementById('intervalLabel');
+  slider.addEventListener('input', ()=>{ state.stepInterval = parseInt(slider.value,10); label.textContent = state.stepInterval+'ms'; if(holdTimer){ stopHold(); startHold(holdDx,holdDy); } });
+
+  // Templates & random room
+  function loadTemplate(){
+    state.levels = structuredClone(defaultLevels);
+    state.levelIndex = 0;
+    state.player = { x:2, y:2, hp:5, keys:0, invincible:0 };
+    for(let y=0;y<ROWS;y++){ for(let x=0;x<COLS;x++){ discovered[y][x]=false; } }
+    state.flags = { openedDoor:false, openedChest:false, usedPortal:false, talkedL2:false, finalChest:false };
+    mapChanged = true; log('已載入示範關卡（含 Boss）'); renderQuestList(); syncUI();
+  }
+  function randomRoom(){
+    const m = currentLevel().map;
+    const rx = 2 + Math.floor(Math.random()*(COLS-10));
+    const ry = 2 + Math.floor(Math.random()*(ROWS-8));
+    const w = 6 + Math.floor(Math.random()*8);
+    const h = 4 + Math.floor(Math.random()*6);
+    for(let y=ry;y<ry+h;y++){ for(let x=rx;x<rx+w;x++){
+      m[y][x] = (x===rx||y===ry||x===rx+w-1||y===ry+h-1)?1:0;
+    } }
+    m[ry+1][rx+1]=4; m[ry+2][rx+2]=2; mapChanged = true; log('已生成隨機房間');
+  }
+
+  // Loop
+  let last = performance.now();
+  function loop(now){
+    const dt = now - last; last = now;
+    updateEnemies(dt);
+    drawAll();
+    requestAnimationFrame(loop);
+  }
+
+  // Init
+  updatePalette(); renderQuestList(); syncUI(); redrawMapCache(); drawAll();
+  log('v4 啟動：長按連續移動 / 迷你地圖 / 迷霧記憶 / 音效 / Boss');
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
